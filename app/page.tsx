@@ -50,9 +50,10 @@ export default function Home() {
   const fetchQuestions = (year: string = 'all') => {
     setLoading(true);
     
-    const url = year === 'all' 
-      ? 'http://127.0.0.1:8001/api/questions' 
-      : `http://127.0.0.1:8001/api/questions?year=${year}`;
+const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8001';
+const url = year === 'all' 
+  ? `${apiUrl}/api/questions` 
+  : `${apiUrl}/api/questions?year=${year}`;
 
     fetch(url)
       .then((res) => {
@@ -152,7 +153,8 @@ export default function Home() {
     setIsTimeUp(true); 
 
     try {
-      const response = await fetch('http://127.0.0.1:8001/api/submit-score', {
+     const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8001';
+const response = await fetch(`${apiUrl}/api/submit-score`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
         body: JSON.stringify({ score, total_questions: questions.length, answers: selectedAnswers }),
