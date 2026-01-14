@@ -17,7 +17,7 @@ interface Question {
   category: Category;
   correct_option_index: number; 
   explanation: string; 
-  year: number; // NEW: Added year to interface
+  year: number;
 }
 
 export default function Home() {
@@ -32,6 +32,8 @@ export default function Home() {
   const [isTimeUp, setIsTimeUp] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [hasSubmitted, setHasSubmitted] = useState(false);
+  const [timerStarted, setTimerStarted] = useState(false); // NEW: Track if timer has started
+  const [timerPaused, setTimerPaused] = useState(false); // NEW: Track if timer is paused
 
   // DARK MODE STATE
   const [darkMode, setDarkMode] = useState(false);
@@ -50,10 +52,10 @@ export default function Home() {
   const fetchQuestions = (year: string = 'all') => {
     setLoading(true);
     
-const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8001';
-const url = year === 'all' 
-  ? `${apiUrl}/api/questions` 
-  : `${apiUrl}/api/questions?year=${year}`;
+    const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8001';
+    const url = year === 'all' 
+      ? `${apiUrl}/api/questions` 
+      : `${apiUrl}/api/questions?year=${year}`;
 
     fetch(url)
       .then((res) => {
@@ -61,7 +63,6 @@ const url = year === 'all'
         return res.json();
       })
       .then((data) => {
-        // Validation: Ensure data.data exists
         if (!data.data) throw new Error('Invalid data format');
 
         setQuestions(data.data);
@@ -72,12 +73,14 @@ const url = year === 'all'
         setSelectedAnswers({});
         setIsTimeUp(false);
         setHasSubmitted(false);
-        setLoading(false); // <--- Stop loading on success
+        setTimerStarted(false); // NEW: Reset timer started state
+        setTimerPaused(false); // NEW: Reset timer paused state
+        setLoading(false);
       })
       .catch((error) => {
         console.error('Error fetching questions:', error);
         alert("Failed to load questions. Please check if your Laravel backend is running.");
-        setLoading(false); // <--- CRITICAL: Stop loading on error so you aren't stuck!
+        setLoading(false);
       });
   };
 
@@ -98,8 +101,10 @@ const url = year === 'all'
         setQuestions(parsed.questions);
         setSelectedAnswers(parsed.selectedAnswers);
         setTimeLeft(parsed.timeLeft);
-        setAvailableYears(parsed.availableYears || []); // Restore years if saved
+        setAvailableYears(parsed.availableYears || []); 
         setSelectedYear(parsed.selectedYear || 'all');
+        setTimerStarted(parsed.timerStarted || false); // NEW: Restore timer state
+        setTimerPaused(parsed.timerPaused || false); // NEW: Restore paused state
         setLoading(false);
         return; 
       }
@@ -113,9 +118,7 @@ const url = year === 'all'
   const handleYearChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const newYear = e.target.value;
     setSelectedYear(newYear);
-    // Clear saved state so we don't load old questions on reload
     localStorage.removeItem('quizState');
-    // Fetch new questions
     fetchQuestions(newYear);
   };
 
@@ -132,7 +135,7 @@ const url = year === 'all'
     }
   };
 
-  // E. AUTO-SAVE (Updated to save year info)
+  // E. AUTO-SAVE (Updated to save timer started state)
   useEffect(() => {
     if (loading || questions.length === 0) return;
     const stateToSave = { 
@@ -141,10 +144,12 @@ const url = year === 'all'
       timeLeft, 
       hasSubmitted,
       availableYears,
-      selectedYear 
+      selectedYear,
+      timerStarted, // NEW: Save timer state
+      timerPaused // NEW: Save paused state
     };
     localStorage.setItem('quizState', JSON.stringify(stateToSave));
-  }, [questions, selectedAnswers, timeLeft, hasSubmitted, loading, availableYears, selectedYear]);
+  }, [questions, selectedAnswers, timeLeft, hasSubmitted, loading, availableYears, selectedYear, timerStarted, timerPaused]);
 
   // F. SUBMIT
   const submitQuiz = async () => {
@@ -153,8 +158,8 @@ const url = year === 'all'
     setIsTimeUp(true); 
 
     try {
-     const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8001';
-const response = await fetch(`${apiUrl}/api/submit-score`, {
+      const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8001';
+      const response = await fetch(`${apiUrl}/api/submit-score`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
         body: JSON.stringify({ score, total_questions: questions.length, answers: selectedAnswers }),
@@ -170,13 +175,13 @@ const response = await fetch(`${apiUrl}/api/submit-score`, {
     }
   };
 
-  // G. TIMER
+  // G. TIMER (Modified to only run when started and not paused)
   useEffect(() => {
-    if (loading || isTimeUp || hasSubmitted) return;
+    if (loading || isTimeUp || hasSubmitted || !timerStarted || timerPaused) return; // NEW: Check if timer paused
     if (timeLeft === 0) { submitQuiz(); return; }
     const timerId = setInterval(() => setTimeLeft((t) => t - 1), 1000);
     return () => clearInterval(timerId);
-  }, [timeLeft, loading, isTimeUp, hasSubmitted]);
+  }, [timeLeft, loading, isTimeUp, hasSubmitted, timerStarted, timerPaused]); // NEW: Added timerPaused dependency
 
   // H. HELPERS
   const formatTime = (seconds: number) => {
@@ -191,8 +196,8 @@ const response = await fetch(`${apiUrl}/api/submit-score`, {
   };
 
   const handleRetake = () => {
-      localStorage.removeItem('quizState'); 
-      window.location.reload(); 
+    localStorage.removeItem('quizState'); 
+    window.location.reload(); 
   };
 
   const getFeedbackMessage = () => {
@@ -200,6 +205,17 @@ const response = await fetch(`${apiUrl}/api/submit-score`, {
     if (percentage >= 80) return "Excellent Work! 🌟";
     if (percentage >= 50) return "Good Job! Keep practicing. 👍";
     return "Don't give up! Try again. 💪";
+  };
+
+  // NEW: Start timer function
+  const startTimer = () => {
+    setTimerStarted(true);
+    setTimerPaused(false);
+  };
+
+  // NEW: Toggle pause/resume timer
+  const togglePauseTimer = () => {
+    setTimerPaused(!timerPaused);
   };
 
   if (loading) {
@@ -229,8 +245,36 @@ const response = await fetch(`${apiUrl}/api/submit-score`, {
              </button>
 
              {!hasSubmitted && (
-                <div className={`text-2xl font-mono font-bold ${timeLeft < 60 ? 'text-red-600 animate-pulse' : 'text-blue-600 dark:text-blue-400'}`}>
-                  {isTimeUp ? "TIME UP!" : formatTime(timeLeft)}
+                <div className="flex items-center gap-3">
+                  {/* NEW: Start/Pause Timer Buttons */}
+                  {!timerStarted ? (
+                    <button
+                      onClick={startTimer}
+                      className="bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold py-2 px-4 rounded-lg transition"
+                    >
+                      Start Timer
+                    </button>
+                  ) : (
+                    <button
+                      onClick={togglePauseTimer}
+                      className={`${
+                        timerPaused 
+                          ? 'bg-green-600 hover:bg-green-700' 
+                          : 'bg-orange-600 hover:bg-orange-700'
+                      } text-white text-sm font-bold py-2 px-4 rounded-lg transition`}
+                    >
+                      {timerPaused ? '▶ Resume' : '⏸ Pause'}
+                    </button>
+                  )}
+                  {/* Timer Display */}
+                  <div className={`text-2xl font-mono font-bold ${
+                    !timerStarted ? 'text-gray-400 dark:text-gray-500' : 
+                    timerPaused ? 'text-orange-600 dark:text-orange-400' :
+                    timeLeft < 60 ? 'text-red-600 animate-pulse' : 
+                    'text-blue-600 dark:text-blue-400'
+                  }`}>
+                    {isTimeUp ? "TIME UP!" : formatTime(timeLeft)}
+                  </div>
                 </div>
              )}
           </div>
@@ -274,7 +318,6 @@ const response = await fetch(`${apiUrl}/api/submit-score`, {
               <h2 className="text-3xl font-bold text-gray-800 dark:text-white mb-2">Test Completed!</h2>
               <p className="text-gray-600 dark:text-gray-300 text-lg">{getFeedbackMessage()}</p>
             </div>
-            {/* ... Score Details ... */}
             <div className="grid grid-cols-2 gap-4 mb-8 max-w-md mx-auto">
               <div className="bg-green-50 dark:bg-green-900/20 p-4 rounded-lg border border-green-200 dark:border-green-800">
                 <p className="text-green-800 dark:text-green-400 text-sm font-semibold">Correct Answers</p>
@@ -303,7 +346,6 @@ const response = await fetch(`${apiUrl}/api/submit-score`, {
                     <div className="bg-blue-600 dark:bg-blue-900 p-4">
                       <div className="flex justify-between items-start">
                         <span className="text-blue-200 text-xs font-bold uppercase">{q.category.name}</span>
-                        {/* Show Year Badge */}
                         <span className="bg-blue-700 text-blue-100 text-[10px] px-2 py-1 rounded-full">{q.year}</span>
                       </div>
                       <h2 className="text-white text-lg font-semibold mt-1">{index + 1}. {q.question_text}</h2>
